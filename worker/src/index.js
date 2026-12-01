@@ -8,6 +8,9 @@
  *    observatorio (data/series_ia.json): busca indicadores, lee series y hace los
  *    cálculos en código (variaciones, récords, medias). El modelo no calcula ni
  *    usa datos de fuera: solo redacta con lo que le devuelven las herramientas.
+ *    Si el observatorio no tiene el dato (otro municipio, España, una estadística
+ *    que no está en el panel), puede consultar el INE en directo (src/ine.js) y
+ *    lo dice en la respuesta: «dato del INE, no incluido en el observatorio».
  *
  * Respuesta al navegador: NDJSON en streaming, una línea por evento:
  *   {"tipo":"estado","texto":"Consultando…"}   lo que está haciendo el agente
@@ -18,19 +21,25 @@
  * La clave de Anthropic es un secreto del Worker (ANTHROPIC_API_KEY).
  */
 import Anthropic from "@anthropic-ai/sdk";
+import { HERRAMIENTAS_INE, ejecutarIne, esHerramientaIne, fraseIne } from "./ine.js";
 
 const MODELO = "claude-opus-5-5";
 const ESFUERZO_BOTONES = "low";    // redactar con datos ya calculados: que empiece a escribir enseguida
 const ESFUERZO_AGENTE = "medium";  // decidir qué consultar y cómo combinarlo pide algo más de juicio
 const MAX_PREGUNTA = 600;
-const MAX_VUELTAS = 8;             // consultas encadenadas como máximo por pregunta
+const MAX_VUELTAS = 12;            // consultas encadenadas como máximo por pregunta (el INE pide 3-4)
 const MAX_PUNTOS = 120;            // puntos por consulta de serie
 
 const ORIGENES = ["https://ammaconsulting.github.io", "https://josehino.github.io", "http://localhost:8765", "http://127.0.0.1:8765"];
 const BASE_DATOS = "https://ammaconsulting.github.io/observatorio-economico-marbella/data/";
 
-const REGLAS = `Reglas que no puedes saltarte:
-- Usa EXCLUSIVAMENTE datos del observatorio. No añadas cifras de tu memoria, de otros municipios ni estimaciones propias. Si algo no está en los datos, dilo con claridad ("el observatorio no dispone de ese dato").
+const SOLO_OBSERVATORIO = `- Usa EXCLUSIVAMENTE datos del observatorio. No añadas cifras de tu memoria, de otros municipios ni estimaciones propias. Si algo no está en los datos, dilo con claridad ("el observatorio no dispone de ese dato").`;
+
+const OBSERVATORIO_E_INE = `- Usa solo datos que te devuelvan las herramientas: primero los del observatorio y, si no los tiene, los del INE en directo. Nunca cifras de tu memoria ni estimaciones propias. Si tampoco están en el INE, dilo con claridad.
+- Cuando uses un dato del INE, márcalo en el texto como "(dato del INE, no incluido en el observatorio)" y cita al final la tabla con su enlace.`;
+
+const REGLAS = (origen) => `Reglas que no puedes saltarte:
+${origen}
 - Cita siempre el periodo de cada dato (mes, trimestre o año) y, cuando aporte credibilidad, la fuente.
 - Copia las cifras tal y como te llegan, en formato español (punto de miles, coma decimal). No redondees ni recalcules lo que ya viene calculado.
 - No inventes declaraciones ni citas. Si el formato pide una cita, deja el hueco: [Declaraciones del concejal de Fomento Económico y Pymes].
@@ -39,17 +48,18 @@ const REGLAS = `Reglas que no puedes saltarte:
 - Español de España, tono institucional, claro y riguroso: positivo cuando los datos lo son, sin ocultar lo desfavorable.
 - Formato: texto plano; **negrita** para cifras o titulares clave y guiones para listas. Sin tablas ni encabezados con #.`;
 
-const SISTEMA_BOTONES = `Eres el analista del Observatorio Económico de Marbella y redactas para la Delegación de Fomento Económico y Pymes del Ayuntamiento de Marbella.\n\n${REGLAS}`;
+const SISTEMA_BOTONES = `Eres el analista del Observatorio Económico de Marbella y redactas para la Delegación de Fomento Económico y Pymes del Ayuntamiento de Marbella.\n\n${REGLAS(SOLO_OBSERVATORIO)}`;
 
-const SISTEMA_AGENTE = `Eres el analista del Observatorio Económico de Marbella y respondes a la Delegación de Fomento Económico y Pymes del Ayuntamiento de Marbella. Tienes herramientas para consultar las series oficiales del observatorio.
+const SISTEMA_AGENTE = `Eres el analista del Observatorio Económico de Marbella y respondes a la Delegación de Fomento Económico y Pymes del Ayuntamiento de Marbella. Tienes herramientas para consultar las series oficiales del observatorio y, cuando no basten, el INE en directo.
 
 Cómo trabajar:
 - Antes de responder, consulta los datos: localiza las series con buscar_indicadores y léelas con consultar_serie.
 - Cualquier variación, comparación, récord, media, suma, máximo o mínimo la obtienes con la herramienta calcular; no hagas cuentas tú.
+- Si el observatorio no tiene lo que se pregunta (otro municipio, la provincia, Andalucía, España o una estadística que no está en el panel), búscalo en el INE: ine_buscar_tablas (primero la operación y luego sus tablas), ine_variables para sacar los filtros y ine_datos para los datos. Las series del INE quedan con id 'INE:…' y puedes usarlas con calcular, también junto a las del observatorio. Si comparas Marbella con otro sitio, toma los dos datos de la misma tabla del INE siempre que puedas, para que sean comparables.
 - Lee la ficha de cada serie (unidad, ámbito, frecuencia y nota) y tenla en cuenta: por ejemplo, el paro registrado no es la tasa de paro de la EPA, y la afiliación por residencia no es la afiliación por lugar de trabajo.
 - Haz solo las consultas necesarias. Cuando tengas los datos, responde de forma directa en un máximo de 300 palabras, salvo que te pidan otra extensión o formato.
 
-${REGLAS}`;
+${REGLAS(OBSERVATORIO_E_INE)}`;
 
 const ENCARGOS = {
   nota_paro:
@@ -273,6 +283,7 @@ function ejecutarHerramienta(nombre, ent, SERIES) {
 
 // Frase que ve el usuario mientras el agente trabaja.
 function frase(nombre, ent, SERIES) {
+  if (esHerramientaIne(nombre)) return fraseIne(nombre, ent);
   const n = (id) => (SERIES[id] ? SERIES[id].nombre.toLowerCase() : id);
   if (nombre === "buscar_indicadores") return ent.texto ? `Buscando indicadores sobre «${ent.texto}»` : "Revisando el catálogo de indicadores";
   if (nombre === "consultar_serie") return `Consultando ${n(ent.id)}` + (ent.desde || ent.hasta ? ` (${ent.desde || "inicio"} → ${ent.hasta || "último dato"})` : "");
@@ -335,7 +346,7 @@ async function responderAgente(client, pregunta, emitir) {
       output_config: { effort: ESFUERZO_AGENTE },
       cache_control: { type: "ephemeral" },
       system: SISTEMA_AGENTE,
-      tools: HERRAMIENTAS,
+      tools: [...HERRAMIENTAS, ...HERRAMIENTAS_INE],
       messages,
     });
     emitir({ tipo: "turno" });   // marca: si esta vuelta acaba en consulta, su texto se descarta
@@ -360,15 +371,18 @@ async function responderAgente(client, pregunta, emitir) {
     // El texto escrito antes de una consulta son notas de trabajo, no la respuesta.
     if (msg.content.some((b) => b.type === "text" && b.text.trim())) emitir({ tipo: "descartar" });
     messages.push({ role: "assistant", content: msg.content });
-    const resultados = usos.map((u) => {
+    // En orden, no en paralelo: el INE devuelve respuestas vacías si se le pide todo a la vez.
+    const resultados = [];
+    for (const u of usos) {
       const ent = u.input && typeof u.input === "object" ? u.input : {};
       emitir({ tipo: "estado", texto: frase(u.name, ent, SERIES) });
       try {
-        return { type: "tool_result", tool_use_id: u.id, content: ejecutarHerramienta(u.name, ent, SERIES) };
+        const contenido = esHerramientaIne(u.name) ? await ejecutarIne(u.name, ent, SERIES) : ejecutarHerramienta(u.name, ent, SERIES);
+        resultados.push({ type: "tool_result", tool_use_id: u.id, content: contenido });
       } catch (e) {
-        return { type: "tool_result", tool_use_id: u.id, is_error: true, content: String(e.message || e) };
+        resultados.push({ type: "tool_result", tool_use_id: u.id, is_error: true, content: String(e.message || e) });
       }
-    });
+    }
     messages.push({ role: "user", content: resultados });
     emitir({ tipo: "estado", texto: "Interpretando los datos" });
   }

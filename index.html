@@ -362,7 +362,7 @@ const SEC_LONG={asistente:'✦ Asistente de análisis con IA',crisis:'Termómetr
 /* descripción corta de cada sección, para los accesos de la portada */
 const SEC_DESC={
   crisis:'Un índice que resume en una cifra si la economía local está en expansión, en tensión o en crisis.',
-  asistente:'Notas de prensa, resúmenes y respuestas redactadas con los datos del observatorio.',
+  asistente:'Notas de prensa, resúmenes y respuestas redactadas con los datos del observatorio y, si hace falta, del INE.',
   laboral:'Paro registrado mensual (Argos-SAE y SEPE) por sexo, edad y sector.',
   afiliacion:'Afiliados a la Seguridad Social por régimen, con autónomos aparte.',
   contratacion:'Contratos firmados cada mes y calidad del empleo.',
@@ -2016,7 +2016,8 @@ const IA_BOTONES=[
   ['extranjeros','Población extranjera','Residentes, empleo y migraciones'],
 ];
 const IA_EJEMPLOS=['¿Cómo ha evolucionado el paro en el último año?','Compara el turismo nacional y el internacional',
-  '¿Qué dicen los datos sobre el precio de la vivienda?','Escribe un tuit sobre el último dato de empleo'];
+  '¿Qué dicen los datos sobre el precio de la vivienda?','Escribe un tuit sobre el último dato de empleo',
+  '¿Cuántos nacimientos hubo en Marbella y en Estepona el último año?'];
 let iaCtrl=null, iaTexto='';
 const escHtml=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 /* markdown mínimo: **negrita**, listas con guion y párrafos */
@@ -2033,7 +2034,7 @@ function buildAsistente(){
   const F=DATA.contexto_ia||{},hechos=F.hechos||[];
   el.innerHTML='<div class="ia-hero"><div class="ia-badge">✦ Inteligencia artificial</div>'+
    '<div class="h2" style="margin-top:10px">Asistente de análisis económico</div>'+
-   '<div class="pdesc">Pide un informe, una nota de prensa o una respuesta concreta. Los botones redactan al momento con los datos clave; para la pregunta libre, un <b>agente</b> consulta él mismo las 232 series del observatorio, hace los cálculos y te responde. Siempre <b>solo con datos oficiales de este observatorio</b>'+(F.generado?' (actualizados el '+new Date(F.generado).toLocaleDateString('es-ES',{day:'numeric',month:'long',year:'numeric'})+')':'')+' y cita el periodo y la fuente de cada cifra.</div></div>'+
+   '<div class="pdesc">Pide un informe, una nota de prensa o una respuesta concreta. Los botones redactan al momento con los datos clave; para la pregunta libre, un <b>agente</b> consulta él mismo las 232 series del observatorio, hace los cálculos y te responde. Usa <b>los datos oficiales de este observatorio</b>'+(F.generado?' (actualizados el '+new Date(F.generado).toLocaleDateString('es-ES',{day:'numeric',month:'long',year:'numeric'})+')':'')+' y cita el periodo y la fuente de cada cifra. Si el observatorio no tiene el dato (otro municipio, la provincia, España…), lo consulta en directo al <b>INE</b> y lo marca como «dato del INE, no incluido en el observatorio».</div></div>'+
    '<div class="ia-botones">'+IA_BOTONES.map(([m,t,d])=>'<button class="ia-boton" data-modo="'+m+'"><span class="ia-bt">'+t+'</span><span class="ia-bd">'+d+'</span></button>').join('')+'</div>'+
    '<div class="ia-caja"><textarea id="ia-pregunta" maxlength="600" rows="2" placeholder="Escribe aquí lo que quieres saber… (por ejemplo: '+escHtml(IA_EJEMPLOS[0])+')"></textarea>'+
    '<button id="ia-enviar" class="ia-enviar" title="Generar (Ctrl+Intro)">Generar ➜</button></div>'+
@@ -2041,7 +2042,7 @@ function buildAsistente(){
    '<div id="ia-salida" class="ia-salida" hidden><div class="ia-cab"><span id="ia-titulo"></span><span id="ia-estado" class="ia-estado"></span></div>'+
    '<ol id="ia-pasos" class="ia-pasos" hidden></ol><div id="ia-texto" class="ia-texto"></div>'+
    '<div class="ia-acciones" id="ia-acciones" hidden><button class="btn" id="ia-copiar">Copiar texto</button><button class="btn" id="ia-bajar">Descargar .txt</button><button class="btn" id="ia-otra">Nueva consulta</button></div>'+
-   '<div class="ia-aviso">Texto generado por IA (Claude, de Anthropic) a partir de los datos oficiales del observatorio. Revísalo antes de difundirlo.</div></div>'+
+   '<div class="ia-aviso">Texto generado por IA (Claude, de Anthropic) a partir de los datos oficiales del observatorio y, cuando lo indica, del INE. Revísalo antes de difundirlo.</div></div>'+
    (hechos.length?'<details class="ia-datos"><summary>Ver los '+hechos.length+' datos que puede usar el asistente</summary><ul>'+
      hechos.map(h=>'<li><b>'+escHtml(h.tema)+'</b> · '+escHtml(String(h.periodo))+' — '+escHtml(h.texto)+' <span class="ia-fuente">'+escHtml(h.fuente)+'</span></li>').join('')+'</ul></details>':'');
   const ta=document.getElementById('ia-pregunta');
